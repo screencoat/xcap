@@ -477,6 +477,8 @@ pub struct ImplVideoRecorder {
     _output: Retained<StreamOutput>,
     _queue: Retained<DispatchQueue>,
     running: Arc<AtomicBool>,
+    display_id: CGDirectDisplayID,
+    excludes_own_windows: bool,
 }
 
 impl ImplVideoRecorder {
@@ -493,19 +495,7 @@ impl ImplVideoRecorder {
         // Excluding the calling process's windows keeps the recorder itself out
         // of the frames; ScreenCaptureKit filters by window objects.
         let excluded: Vec<Retained<SCWindow>> = if options.excludes_own_windows {
-            let own_pid = std::process::id() as i32;
-            unsafe {
-                content
-                    .windows()
-                    .iter()
-                    .filter(|window| window.isOnScreen())
-                    .filter(|window| {
-                        window
-                            .owningApplication()
-                            .is_some_and(|app| app.processID() == own_pid)
-                    })
-                    .collect()
-            }
+            super::own_windows_to_exclude(&content, &options.kept_own_windows, "recorder")
         } else {
             Vec::new()
         };
@@ -651,6 +641,8 @@ impl ImplVideoRecorder {
                     _output: output,
                     _queue: queue.into(),
                     running,
+                    display_id: cg_direct_display_id,
+                    excludes_own_windows: options.excludes_own_windows,
                 },
                 rx,
             ))
@@ -683,6 +675,48 @@ impl ImplVideoRecorder {
                 self.running.store(false, Ordering::Release);
                 Err(XCapError::new("ScreenCaptureKit did not start in time"))
             }
+        }
+    }
+
+    /// Swap in a content filter built from the current on-screen windows.
+    pub fn refresh_own_window_exclusion(&self, keep: &[u32]) -> XCapResult<()> {
+        if !self.excludes_own_windows {
+            return Ok(());
+        }
+        let content = shareable_content()?;
+        let display = unsafe {
+            content
+                .displays()
+                .iter()
+                .find(|display| display.displayID() == self.display_id)
+                .ok_or_else(|| XCapError::new("no shareable display with the requested id"))?
+        };
+        let excluded = super::own_windows_to_exclude(&content, keep, "recorder refresh");
+        let excluded = NSArray::from_retained_slice(&excluded);
+        let (tx, rx) = sync_channel::<Result<(), String>>(1);
+        let handler = RcBlock::new(move |error: *mut NSError| {
+            let result = if error.is_null() {
+                Ok(())
+            } else {
+                Err(error_message(unsafe { &*error }))
+            };
+            let _ = tx.send(result);
+        });
+        unsafe {
+            let filter = SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                &display,
+                &excluded,
+            );
+            self.stream
+                .updateContentFilter_completionHandler(&filter, Some(&handler));
+        }
+        match rx.recv_timeout(START_TIMEOUT) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(message)) => Err(XCapError::new(message)),
+            Err(_) => Err(XCapError::new(
+                "ScreenCaptureKit did not update the content filter in time",
+            )),
         }
     }
 

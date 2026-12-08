@@ -248,8 +248,12 @@ impl ImplMonitor {
     }
 
     pub fn capture_image_hdr_with_preview(&self) -> XCapResult<HdrCapture> {
+        self.capture_image_hdr_with_preview_keeping(&[])
+    }
+
+    pub fn capture_image_hdr_with_preview_keeping(&self, keep: &[u32]) -> XCapResult<HdrCapture> {
         let (width, height) = self.hdr_output_size()?;
-        hdr::capture(self.cg_direct_display_id, width, height)
+        hdr::capture(self.cg_direct_display_id, width, height, keep)
     }
 
     fn hdr_output_size(&self) -> XCapResult<(usize, usize)> {

@@ -114,6 +114,18 @@ impl Monitor {
         self.impl_monitor.capture_image_hdr_with_preview()
     }
 
+    /// Like [`Self::capture_image_hdr_with_preview`], but keeps the calling
+    /// process's windows whose window numbers are in `keep` in the image (all
+    /// its other windows are left out as usual).
+    #[cfg(target_os = "macos")]
+    pub fn capture_image_hdr_with_preview_keeping(
+        &self,
+        keep: &[u32],
+    ) -> XCapResult<crate::HdrCapture> {
+        self.impl_monitor
+            .capture_image_hdr_with_preview_keeping(keep)
+    }
+
     pub fn video_recorder(&self) -> XCapResult<(VideoRecorder, Receiver<Frame>)> {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {

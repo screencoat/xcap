@@ -78,8 +78,9 @@ pub fn capture(
     display_id: CGDirectDisplayID,
     width: usize,
     height: usize,
+    keep: &[u32],
 ) -> XCapResult<HdrCapture> {
-    capture_impl::<true>(display_id, width, height).map(|decoded| HdrCapture {
+    capture_impl::<true>(display_id, width, height, keep).map(|decoded| HdrCapture {
         hdr: decoded.hdr,
         rgba: decoded.rgba.expect("HDR preview conversion enabled"),
         bgra: decoded.bgra.expect("HDR preview conversion enabled"),
@@ -92,13 +93,14 @@ pub(super) fn capture_without_preview(
     width: usize,
     height: usize,
 ) -> XCapResult<HdrImage> {
-    capture_impl::<false>(display_id, width, height).map(|decoded| decoded.hdr)
+    capture_impl::<false>(display_id, width, height, &[]).map(|decoded| decoded.hdr)
 }
 
 fn capture_impl<const PREVIEW: bool>(
     display_id: CGDirectDisplayID,
     width: usize,
     height: usize,
+    keep: &[u32],
 ) -> XCapResult<HdrDecode> {
     if !supported() {
         log::info!("xcap macOS HDR: screenshot unsupported (need aarch64 + macOS 15+)");
@@ -112,19 +114,7 @@ fn capture_impl<const PREVIEW: bool>(
             .find(|display| display.displayID() == display_id)
             .ok_or_else(|| XCapError::new("no shareable display with the requested id"))?
     };
-    let own_pid = std::process::id() as i32;
-    let excluded: Vec<_> = unsafe {
-        content
-            .windows()
-            .iter()
-            .filter(|window| window.isOnScreen())
-            .filter(|window| {
-                window
-                    .owningApplication()
-                    .is_some_and(|app| app.processID() == own_pid)
-            })
-            .collect()
-    };
+    let excluded = super::own_windows_to_exclude(&content, keep, "HDR screenshot");
     let excluded = NSArray::from_retained_slice(&excluded);
     log::info!(
         "xcap macOS HDR: display {display_id}, output={width}x{height}px preset=captureHDRScreenshotLocalDisplay excluded_own_windows={} showsCursor=false",

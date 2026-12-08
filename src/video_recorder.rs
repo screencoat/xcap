@@ -124,6 +124,10 @@ pub struct VideoRecorderOptions {
     /// Leave out the windows owned by the calling process. macOS only; Windows
     /// callers exclude their own windows themselves.
     pub excludes_own_windows: bool,
+    /// Window numbers of the calling process's windows to record anyway while
+    /// [`Self::excludes_own_windows`] is set, e.g. a drawing layer that is part
+    /// of the content. macOS only.
+    pub kept_own_windows: Vec<u32>,
     /// Which frame size to deliver. [`OutputSize::Logical`] is a macOS-only
     /// best-effort hint; DXGI has no equivalent and always delivers
     /// [`OutputSize::Native`] frames, so callers must keep their own downscale
@@ -144,6 +148,7 @@ impl Default for VideoRecorderOptions {
             region: None,
             captures_cursor: true,
             excludes_own_windows: true,
+            kept_own_windows: Vec::new(),
             output_size: OutputSize::Native,
             dynamic_range: DynamicRange::Sdr,
             channel_capacity: None,
@@ -190,6 +195,13 @@ impl VideoRecorderOptions {
 
     pub fn excludes_own_windows(mut self, excludes_own_windows: bool) -> Self {
         self.excludes_own_windows = excludes_own_windows;
+        self
+    }
+
+    /// Record these windows of the calling process even though its other
+    /// windows are excluded. macOS only.
+    pub fn keep_own_windows(mut self, window_numbers: impl IntoIterator<Item = u32>) -> Self {
+        self.kept_own_windows = window_numbers.into_iter().collect();
         self
     }
 
@@ -445,6 +457,16 @@ impl VideoRecorder {
     }
     pub fn stop(&self) -> XCapResult<()> {
         self.impl_video_recorder.stop()
+    }
+
+    /// Rebuild the own-window exclusion of a running recorder: the calling
+    /// process's on-screen windows are left out again, except the ones in
+    /// `keep`. Use it when windows that belong in the recording open after it
+    /// started. macOS only (Windows callers exclude windows themselves); a
+    /// recorder created without own-window exclusion ignores it.
+    #[cfg(target_os = "macos")]
+    pub fn refresh_own_window_exclusion(&self, keep: &[u32]) -> XCapResult<()> {
+        self.impl_video_recorder.refresh_own_window_exclusion(keep)
     }
 }
 
